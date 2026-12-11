@@ -1,11 +1,62 @@
 groups:
-  - name: containers
+  - name: alert-router-memory
     rules:
-      - alert: container_memory_too_high
-        expr: sum by (name) (container_memory_usage_bytes{name=~"alert-router-.*"}) > 16478208
-        for: 30s
+      - alert: alert_router_app_memory_high
+        expr: |
+          max by (name, container_label_com_docker_compose_service) (
+            container_memory_working_set_bytes{
+              container_label_com_docker_compose_project="alert-router",
+              container_label_com_docker_compose_service="app"
+            }
+          ) > 134217728
+        for: 2m
         labels:
-          severity: critical
+          severity: warning
         annotations:
-          summary: "Consumo de memória elevado"
-          description: "O contêiner {{ $labels.name }} ultrapassou o limite de memória configurado (16 MB)."
+          summary: "Uso de memória elevado na API"
+          description: "O contêiner {{ $labels.name }} ultrapassou 128 MiB de memória efetiva."
+
+      - alert: alert_router_alertmanager_memory_high
+        expr: |
+          max by (name, container_label_com_docker_compose_service) (
+            container_memory_working_set_bytes{
+              container_label_com_docker_compose_project="alert-router",
+              container_label_com_docker_compose_service="alertmanager"
+            }
+          ) > 67108864
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Uso de memória elevado no Alertmanager"
+          description: "O contêiner {{ $labels.name }} ultrapassou 64 MiB de memória efetiva."
+
+      - alert: alert_router_cadvisor_memory_high
+        expr: |
+          max by (name, container_label_com_docker_compose_service) (
+            container_memory_working_set_bytes{
+              container_label_com_docker_compose_project="alert-router",
+              container_label_com_docker_compose_service="cadvisor"
+            }
+          ) > 268435456
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Uso de memória elevado no cAdvisor"
+          description: "O contêiner {{ $labels.name }} ultrapassou 256 MiB de memória efetiva."
+
+      - alert: alert_router_prometheus_memory_high
+        expr: |
+          max by (name, container_label_com_docker_compose_service) (
+            container_memory_working_set_bytes{
+              container_label_com_docker_compose_project="alert-router",
+              container_label_com_docker_compose_service="prometheus"
+            }
+          ) > 536870912
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Uso de memória elevado no Prometheus"
+          description: "O contêiner {{ $labels.name }} ultrapassou 512 MiB de memória efetiva."
