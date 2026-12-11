@@ -1,127 +1,149 @@
 # Alert Router
 
-Middleware simples para receber alertas do **Prometheus Alertmanager** por HTTP e encaminhar notificações para um canal do **Discord** usando um webhook.
+Serviço em **Python + FastAPI** que recebe grupos de alertas do **Prometheus Alertmanager** e encaminha notificações para um canal do **Discord** por meio de webhook.
 
-O projeto utiliza FastAPI como endpoint de recebimento e a biblioteca `discord-webhook` para montar e enviar mensagens. A configuração atual inclui Prometheus, Alertmanager e cAdvisor executados em conjunto pelo Docker Compose.
+> **Status:** projeto de estudo e laboratório local. A integração demonstra um fluxo de observabilidade de ponta a ponta, mas ainda não deve ser exposta diretamente à internet nem considerada pronta para produção.
 
-> **Estado do projeto:** implementação experimental/de estudos. O serviço demonstra o fluxo básico de encaminhamento de alertas e ainda precisa de controles adicionais antes de ser utilizado em produção.
-
-## Funcionamento
-
-O fluxo configurado é:
-
-1. O cAdvisor expõe métricas dos contêineres Docker.
-2. O Prometheus coleta essas métricas e avalia as regras definidas em `prometheus/alert.rules`.
-3. Quando uma regra é acionada, o Prometheus envia o alerta ao Alertmanager.
-4. O Alertmanager encaminha o payload para o endpoint `POST /alerts` da aplicação FastAPI.
-5. A aplicação extrai a severidade, o nome do alerta e a descrição e envia uma mensagem ao Discord.
+## Arquitetura
 
 ```mermaid
 flowchart LR
-    CAD["cAdvisor"] -->|"Métricas dos contêineres"| PROM["Prometheus"]
-    PROM -->|"Alertas"| AM["Alertmanager"]
-    AM -->|"POST /alerts"| API["FastAPI — Alert Router"]
-    API -->|"Webhook"| DISCORD["Discord"]
+    CAD["cAdvisor"] -->|"Métricas"| PROM["Prometheus"]
+    PROM -->|"Regras de alerta"| AM["Alertmanager"]
+    AM -->|"POST /alerts"| API["FastAPI"]
+    API -->|"Webhook HTTPS"| DISCORD["Discord"]
 ```
 
-## Funcionalidades atuais
+1. O cAdvisor expõe métricas dos contêineres Docker.
+2. O Prometheus coleta as métricas e avalia as regras de `prometheus/alert.rules`.
+3. Quando uma regra é acionada ou resolvida, o Alertmanager envia o grupo para `POST /alerts`.
+4. A API valida o payload, identifica o estado de cada alerta e monta os embeds do Discord.
+5. A API encaminha os embeds ao webhook configurado.
 
-- Recebimento de grupos de alertas por meio de `POST /alerts`.
-- Leitura dos campos `severity` e `alertname` em `labels`.
-- Leitura do campo `description` em `annotations`.
-- Formatação da mensagem em um embed do Discord.
-- Execução da aplicação, Prometheus, Alertmanager e cAdvisor via Docker Compose.
-- Regra de exemplo para monitorar o consumo de memória dos contêineres do projeto.
+## Funcionalidades
+
+- Recebe payloads de grupos de alertas no formato do Alertmanager.
+- Diferencia alertas **firing** (ativo) e **resolved** (resolvido).
+- Apresenta nome, severidade, descrição e recurso relacionado.
+- Envia até 10 embeds por mensagem do Discord, respeitando o limite da API.
+- Usa cliente HTTP assíncrono com timeout e tratamento de falhas.
+- Retorna HTTP 502 quando o Discord rejeita a notificação ou não responde, permitindo que o Alertmanager tente novamente.
+- Disponibiliza verificações HTTP em `/` e `/healthz`.
+- Inclui testes automatizados e workflow de CI com GitHub Actions.
 
 ## Tecnologias
 
-| Componente | Tecnologia |
+| Tecnologia | Utilização |
 |---|---|
-| Linguagem | Python 3.10 |
-| API HTTP | FastAPI |
-| Servidor de desenvolvimento | FastAPI CLI / Uvicorn |
-| Notificações | discord-webhook |
-| Monitoramento | Prometheus |
-| Gerenciamento de alertas | Alertmanager |
-| Métricas de contêineres | cAdvisor |
-| Contêineres | Docker e Docker Compose |
+| Python 3.12 | Linguagem |
+| FastAPI | API HTTP |
+| Pydantic | Validação dos payloads |
+| HTTPX | Envio assíncrono das notificações |
+| Prometheus | Coleta de métricas e avaliação de regras |
+| Alertmanager | Agrupamento e roteamento de alertas |
+| cAdvisor | Métricas dos contêineres |
+| Discord Webhook | Entrega das notificações |
+| Docker Compose | Execução do laboratório |
+| Pytest | Testes automatizados |
+| GitHub Actions | Integração contínua |
 
 ## Estrutura do repositório
 
 ```text
 .
-├── alert-router.py
+├── main.py
 ├── Dockerfile
 ├── docker-compose.yml
 ├── requirements.txt
+├── requirements-dev.txt
+├── .env.example
+├── prometheus/
+│   ├── prometheus.yml
+│   └── alert.rules
 ├── alertmanager/
 │   └── alertmanager.yml
-└── prometheus/
-    ├── alert.rules
-    └── prometheus.yml
+├── tests/
+│   └── test_app.py
+└── .github/
+    └── workflows/
+        └── ci.yml
 ```
 
 ## Pré-requisitos
 
-- Docker instalado.
-- Docker Compose v2 (comando `docker compose`).
-- Uma conta no Discord e um webhook criado no canal que receberá as notificações.
+- Docker Engine.
+- Docker Compose v2.
+- Python 3.12 ou superior para executar os testes localmente.
+- Um webhook de um canal do Discord.
 
 ## Configuração
 
-A aplicação precisa da variável de ambiente `DISCORD_WEBHOOK_URL`, utilizada para enviar mensagens ao Discord.
+Clone o repositório e entre na pasta:
 
-1. Na raiz do projeto, crie o arquivo `.env`:
+```bash
+git clone https://github.com/ricardodiass/alert-router.git
+cd alert-router
+```
 
-   ```bash
-   nano .env
-   ```
+Crie o arquivo de ambiente a partir do exemplo:
 
-2. Adicione a URL do webhook:
+```bash
+cp .env.example .env
+```
 
-   ```env
-   DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/SEU_WEBHOOK
-   ```
+Edite o arquivo `.env` e informe a URL do webhook:
 
-3. Restrinja a leitura do arquivo:
+```env
+DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/ID/TOKEN
+```
 
-   ```bash
-   chmod 600 .env
-   ```
+Restrinja as permissões do arquivo, pois a URL do webhook funciona como uma credencial:
 
-O Docker Compose carrega esse arquivo no serviço `app`. Não publique a URL do webhook, não a inclua em capturas de tela e não versione o arquivo `.env`.
+```bash
+chmod 600 .env
+```
 
-## Executar com Docker Compose
+**Não compartilhe nem versione o arquivo `.env`.** O arquivo está incluído no `.gitignore`.
 
-Na raiz do repositório, valide a configuração e inicie os serviços:
+## Executar o laboratório
+
+Valide a configuração do Compose:
 
 ```bash
 docker compose config
+```
+
+Construa e inicie os serviços:
+
+```bash
 docker compose up --build -d
 ```
 
-Confira o estado dos contêineres:
+Confira os contêineres:
 
 ```bash
 docker compose ps
 ```
 
-Para acompanhar os registros da aplicação:
+A API é executada com o servidor ASGI de produção do FastAPI e com usuário não privilegiado dentro do contêiner. As portas publicadas pelo Compose ficam vinculadas a `127.0.0.1`, para acesso local.
+
+| Serviço | Endereço local |
+|---|---|
+| Alert Router | http://127.0.0.1:8000 |
+| Saúde da API | http://127.0.0.1:8000/healthz |
+| Prometheus | http://127.0.0.1:9090 |
+| Alertmanager | http://127.0.0.1:9093 |
+| cAdvisor | http://127.0.0.1:8080 |
+
+O Alertmanager acessa a API pela rede interna do Docker usando `http://app:8000/alerts`.
+
+Para acompanhar os logs:
 
 ```bash
 docker compose logs -f app
 ```
 
-### Endereços locais
-
-| Serviço | Endereço |
-|---|---|
-| Alert Router (FastAPI) | http://localhost:8000 |
-| Prometheus | http://localhost:9090 |
-| Alertmanager | http://localhost:9093 |
-| cAdvisor | http://localhost:8080 |
-
-Para interromper e remover os contêineres:
+Para interromper o laboratório:
 
 ```bash
 docker compose down
@@ -129,109 +151,105 @@ docker compose down
 
 ## API
 
-### Verificação básica
+### Verificar a aplicação
 
 **GET `/`**
 
-Retorna uma resposta simples da aplicação:
+```bash
+curl http://127.0.0.1:8000/
+```
+
+**GET `/healthz`**
+
+Retorna `{"status":"ok"}` quando a API está em execução.
 
 ```bash
-curl http://localhost:8000/
+curl http://127.0.0.1:8000/healthz
 ```
 
 ### Receber alertas
 
 **POST `/alerts`**
 
-O endpoint espera um objeto JSON com uma lista `alerts`. Para cada item, a aplicação utiliza os seguintes campos:
+O endpoint recebe o payload enviado pelo Alertmanager. Cada item em `alerts` pode conter:
 
-| Campo | Finalidade |
+| Campo | Utilização |
 |---|---|
-| `alerts[].labels.severity` | Severidade exibida no título |
-| `alerts[].labels.alertname` | Nome do alerta exibido no título |
-| `alerts[].annotations.description` | Descrição apresentada no embed |
+| `status` | Estado individual: `firing` ou `resolved` |
+| `labels.alertname` | Nome do alerta |
+| `labels.severity` | Severidade |
+| `labels.name` ou `labels.instance` | Recurso relacionado, quando informado |
+| `annotations.description` | Descrição exibida no Discord |
+| `annotations.summary` | Texto alternativo quando não há descrição |
+| `startsAt` | Data de início exibida no embed |
 
 Exemplo de requisição:
 
 ```bash
-curl -X POST http://localhost:8000/alerts \
-  -H "Content-Type: application/json" \
-  -d '{
-    "alerts": [
-      {
-        "labels": {
-          "severity": "critical",
-          "alertname": "container_memory_too_high"
-        },
-        "annotations": {
-          "description": "O consumo de memória do contêiner ultrapassou o limite configurado."
-        }
-      }
-    ]
-  }'
-```
-
-O formato corresponde à estrutura de alertas enviada pelo Alertmanager. O projeto mantém um exemplo mais completo em `test-payload.json`.
-
-Para enviar o payload de exemplo manualmente:
-
-```bash
-curl -X POST http://localhost:8000/alerts \
+curl -X POST http://127.0.0.1:8000/alerts \
   -H "Content-Type: application/json" \
   --data-binary @test-payload.json
 ```
 
-Essa chamada envia notificações reais ao webhook configurado. Utilize-a somente depois de configurar o webhook e confirme que deseja publicar as mensagens no canal.
+A chamada acima encaminha notificações reais ao canal associado ao webhook. Utilize-a somente depois de configurar a URL em `.env`.
 
-## Configuração do Prometheus e Alertmanager
+Quando o envio é concluído, a API retorna a quantidade de alertas processados:
 
-### Prometheus
-
-O arquivo `prometheus/prometheus.yml` define:
-
-- Intervalo global de coleta de 15 segundos.
-- Timeout de coleta de 10 segundos.
-- Avaliação das regras a cada 15 segundos.
-- Coleta das métricas do cAdvisor a cada 5 segundos.
-- Integração com o Alertmanager no endereço interno `alertmanager:9093`.
-
-As regras ficam em `prometheus/alert.rules`.
-
-A regra incluída, `container_memory_too_high`, observa a métrica `container_memory_usage_bytes` dos contêineres cujo nome corresponde a `alert-router-.*`. O alerta é acionado quando o consumo agregado por contêiner ultrapassa **16.478.208 bytes** durante **30 segundos**.
-
-Esse limite é apenas um valor de demonstração e pode precisar de ajuste conforme o ambiente.
-
-### Alertmanager
-
-O arquivo `alertmanager/alertmanager.yml` define o receptor `fastapi`, que encaminha os grupos de alertas para:
-
-```text
-http://app:8000/alerts
+```json
+{
+  "status": "sent",
+  "processed": 4
+}
 ```
 
-Os intervalos atuais de agrupamento e repetição estão definidos em 30 segundos (`group_wait`, `group_interval` e `repeat_interval`).
+Grupos vazios retornam `processed: 0` sem chamar o Discord. Falhas na entrega retornam HTTP 502 para que o Alertmanager possa tentar novamente.
 
-## Limitações e cuidados
+## Testes automatizados
 
-A implementação atual é intencionalmente simples. Antes de utilizá-la em um ambiente real, considere os seguintes pontos:
+Crie um ambiente virtual e instale as dependências de desenvolvimento:
 
-- O endpoint `POST /alerts` não possui autenticação. Não o exponha diretamente à internet.
-- O código utiliza `severity`, `alertname` e `description`; não diferencia alertas em estado `firing` e `resolved` na mensagem enviada.
-- A cor do embed está fixa em vermelho, independentemente da severidade.
-- O servidor iniciado pelo Dockerfile utiliza o modo de desenvolvimento do FastAPI. A execução precisa ser ajustada antes de um eventual uso em produção.
-- O repositório ainda não possui uma suíte de testes automatizados nem um workflow de CI.
-- As dependências em `requirements.txt` ainda não estão fixadas em versões específicas.
-- O cAdvisor recebe acesso a diretórios do host por meio de volumes. Execute a stack apenas em ambientes confiáveis e revise as permissões antes de utilizá-la em servidores compartilhados.
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements-dev.txt
+```
+
+Execute a suíte:
+
+```bash
+python -m pytest -q
+```
+
+Os testes verificam o endpoint de saúde, o processamento de alertas ativos e resolvidos, grupos vazios e falhas na comunicação com o Discord. As chamadas ao webhook são simuladas; a suíte não envia notificações reais.
+
+O workflow em `.github/workflows/ci.yml` executa os testes no GitHub Actions em pushes e pull requests para `main`.
+
+## Regras de monitoramento
+
+A regra de exemplo `container_memory_too_high` acompanha o uso de memória dos contêineres cujo nome começa com `alert-router-`. O alerta é acionado quando o valor agregado ultrapassa 16 MB durante 30 segundos.
+
+O Alertmanager agrupa alertas por 30 segundos, aguarda cinco minutos entre grupos e repete notificações após quatro horas. Alertas resolvidos também são enviados.
+
+Os limites e intervalos são demonstrativos e devem ser ajustados ao ambiente monitorado.
+
+## Segurança e limitações conhecidas
+
+- O endpoint `POST /alerts` **não possui autenticação**. No Compose, as portas publicadas estão vinculadas ao loopback, mas os serviços continuam acessíveis entre si pela rede interna do Docker. Não exponha a API ou a rede do laboratório a outras máquinas.
+- A URL do webhook do Discord é um segredo. Mantenha-a apenas no arquivo `.env` e evite publicá-la em logs, capturas de tela ou commits.
+- O cAdvisor recebe acesso a diretórios do host, incluindo `/var/run`, para coletar métricas. Execute o laboratório apenas em uma máquina confiável e revise esses volumes antes de qualquer uso compartilhado.
+- O envio em lotes respeita o limite de 10 embeds por mensagem do Discord. Se um grupo tiver mais de 10 alertas e um lote posterior falhar, uma nova tentativa do Alertmanager pode reenviar alertas do lote anterior.
+- O projeto não possui persistência, deduplicação própria nem fila de mensagens. A confiabilidade de novas tentativas depende do Alertmanager.
+
+Antes de um uso em produção, implemente autenticação entre Alertmanager e API, controle de acesso, proteção adicional dos segredos, observabilidade do próprio serviço e estratégia de deduplicação.
 
 ## Melhorias futuras
 
-- Diferenciar notificações de alertas ativos e resolvidos.
-- Definir cores e formatos por severidade.
-- Validar os campos recebidos e tratar falhas no envio ao Discord.
-- Adicionar autenticação ou restringir a origem das requisições recebidas.
-- Fixar versões das dependências.
-- Criar testes automatizados para o endpoint e o encaminhamento de mensagens.
-- Adicionar integração contínua com lint e testes.
+- Autenticar as requisições recebidas do Alertmanager.
+- Implementar deduplicação e controle de notificações repetidas.
+- Tratar limites de taxa e respostas 429 do Discord.
+- Adicionar testes de integração com serviços isolados.
+- Fortalecer o isolamento e as permissões dos contêineres de monitoramento.
 
 ## Autor
 
