@@ -1,2 +1,2 @@
-discord-webhook
-fastapi[standard]
+fastapi[standard]>=0.115,<1.0
+httpx>=0.27,<1.0
