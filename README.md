@@ -13,7 +13,7 @@ O fluxo configurado é:
 1. O cAdvisor expõe métricas dos contêineres Docker.
 2. O Prometheus coleta essas métricas e avalia as regras definidas em `prometheus/alert.rules`.
 3. Quando uma regra é acionada, o Prometheus envia o alerta ao Alertmanager.
-4. O Alertmanager encaminha o payload para o endpoint `POST /alerts da aplicação FastAPI.
+4. O Alertmanager encaminha o payload para o endpoint `POST /alerts` da aplicação FastAPI.
 5. A aplicação extrai a severidade, o nome do alerta e a descrição e envia uma mensagem ao Discord.
 
 ```mermaid
