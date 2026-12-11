@@ -227,11 +227,18 @@ O workflow em `.github/workflows/ci.yml` executa os testes no GitHub Actions em 
 
 ## Regras de monitoramento
 
-A regra de exemplo `container_memory_too_high` acompanha o uso de memória dos contêineres cujo nome começa com `alert-router-`. O alerta é acionado quando o valor agregado ultrapassa 16 MB durante 30 segundos.
+O arquivo `prometheus/alert.rules` define quatro regras independentes de uso de memória. Todas utilizam a métrica `container_memory_working_set_bytes`, agrupada pelo nome do contêiner e pelo serviço do Docker Compose, para evitar somar séries duplicadas do mesmo contêiner.
 
-O Alertmanager agrupa alertas por 30 segundos, aguarda cinco minutos entre grupos e repete notificações após quatro horas. Alertas resolvidos também são enviados.
+| Serviço | Limite de alerta | Tempo acima do limite |
+|---|---:|---:|
+| API FastAPI | 128 MiB | 2 minutos |
+| Alertmanager | 64 MiB | 2 minutos |
+| cAdvisor | 256 MiB | 2 minutos |
+| Prometheus | 512 MiB | 2 minutos |
 
-Os limites e intervalos são demonstrativos e devem ser ajustados ao ambiente monitorado.
+As quatro regras utilizam severidade `warning`. Os limites são valores iniciais definidos a partir do consumo observado neste laboratório; não são limites de memória impostos pelo Docker. Ajuste-os conforme o perfil de uso e a capacidade do ambiente monitorado.
+
+O Alertmanager agrupa alertas por 30 segundos, aguarda cinco minutos entre grupos e repete notificações após quatro horas. Alertas resolvidos também são encaminhados ao Discord.
 
 ## Segurança e limitações conhecidas
 
